@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sys
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -8,6 +10,10 @@ try:
     from fastapi import FastAPI
 except ImportError as exc:
     raise ImportError("缺少 FastAPI。请先运行: pip install fastapi uvicorn") from exc
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.inference.predict import predict_dataframe
 
@@ -29,3 +35,9 @@ def predict(payload: dict[str, Any]) -> dict[str, Any]:
     events = pd.DataFrame(events_payload) if events_payload else None
     result = predict_dataframe(users, events)
     return {"predictions": result.to_dict(orient="records")}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("api.main:app", host="127.0.0.1", port=8000, reload=False)
