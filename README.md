@@ -1,25 +1,72 @@
-  # SLG+RPG 新用户 D7 流失预警
+# SLG+RPG 新用户 D7 流失预警
 
-本项目用于构建“赛季制 SLG + 大地图 + RPG 养成”游戏的新用户流失预警模型。当前目标是使用注册后前 72 小时的行为，预测用户是否会在 D7 流失，并输出可用于运营召回/补偿的风险原因标签。
+本项目用于构建“赛季制 SLG + 大地图 + RPG 养成”游戏的新用户 D7 流失预警模型。模型使用注册后前 72 小时的用户行为，预测用户是否会在 D7 流失，并输出风险等级和运营可行动原因标签。
 
-## 当前模型状态
+## 当前模型
 
-现在跑的是 **两个基模型 + 一个融合器**：
+现在跑的是 **两个基模型 + 一个融合器**，不是三个独立模型。
 
-- `LightGBM`：基于用户级业务聚合特征，例如活跃、主线推进、大地图行为、养成、战斗、联盟、付费等。
-- `LSTM-Transformer`：基于用户 0-72 小时事件序列，学习行为顺序和事件间隔。
-- `Ensemble`：不是第三个独立模型，而是验证集上的加权融合器，用来合并 `lgbm_score` 和 `sequence_score`。
+- `LightGBM`：表格特征基模型，使用用户级业务聚合特征。
+- `LSTM-Transformer`：序列基模型，使用 0-72 小时行为事件序列。
+- `Ensemble`：加权融合器，不是独立第三模型；它根据验证集效果融合两个基模型分数。
+
+最终概率：
+
+```text
+churn_probability = lgbm_weight * lgbm_score + sequence_weight * sequence_score
+```
 
 当前融合权重：
 
 ```text
-lgbm_weight = 0.9
-sequence_weight = 0.1
+lgbm_weight = 0.85
+sequence_weight = 0.15
 ```
 
-也就是说，当前最终 `churn_probability` 主要来自 LightGBM，同时引入了 LSTM-Transformer 的序列分数。
+## 当前训练规模
 
-## 当前环境
+当前按更稳定的原型评估规模重新生成并训练：
+
+```text
+用户数: 50000
+事件数: 2249736
+训练集: 30000
+验证集: 10000
+测试集: 10000
+D7流失率: 0.5363
+```
+
+说明：这些仍是业务模拟数据，适合验证工程链路、特征方案和模型结构；真实上线效果必须使用真实埋点和真实 D7 标签重训。
+
+## 当前指标
+
+LightGBM 测试集：
+
+```text
+auc（ROC曲线下面积）: 0.7180
+pr_auc（PR曲线下面积）: 0.7245
+recall_at_top10（Top10%召回率）: 0.1523
+lift_at_top10（Top10%提升倍数）: 1.5234
+```
+
+LSTM-Transformer 测试集：
+
+```text
+auc（ROC曲线下面积）: 0.6904
+pr_auc（PR曲线下面积）: 0.6927
+recall_at_top10（Top10%召回率）: 0.1421
+```
+
+融合模型验证集：
+
+```text
+auc（ROC曲线下面积）: 0.7309
+pr_auc（PR曲线下面积）: 0.7453
+recall_at_top10（Top10%召回率）: 0.1572
+lift_at_top10（Top10%提升倍数）: 1.5719
+```
+
+## 环境状态
 
 已验证可用：
 
@@ -33,9 +80,33 @@ FastAPI: 0.136.1
 Uvicorn: 0.46.0
 ```
 
-因此当前项目可以使用 GPU 训练和推理 LSTM-Transformer。
+LSTM-Transformer 训练和推理会在检测到 CUDA 时自动使用 GPU。5 万用户批量预测已改为分批序列推理，避免 4GB 显存一次性 OOM。
+
+## src 目录结构
+
+```text
+src/
+  common/       配置、字段、指标、数据切分
+  data/         数据生成、字段别名转换、数据校验
+  models/       LSTM-Transformer 和序列向量器
+  training/     LightGBM、LSTM-Transformer、融合器训练
+  inference/    批量预测、风险等级、原因标签
+```
 
 ## 快速开始
+
+推荐使用新入口：
+
+```powershell
+python -m src.data.simulator --config configs/default.yaml
+python -m src.data.validation --config configs/default.yaml
+python -m src.training.train_lgbm --config configs/default.yaml
+python -m src.training.train_sequence --config configs/default.yaml
+python -m src.training.train_ensemble --config configs/default.yaml
+python -m src.inference.predict --config configs/default.yaml --input data/processed/users.csv --events data/processed/events.csv --output reports/predictions.csv
+```
+
+兼容旧入口仍可用：
 
 ```powershell
 python -m src.data_simulator --config configs/default.yaml
@@ -44,43 +115,53 @@ python -m src.train_lgbm --config configs/default.yaml
 python -m src.train_sequence --config configs/default.yaml
 python -m src.train_ensemble --config configs/default.yaml
 python -m src.predict --config configs/default.yaml --input data/processed/users.csv --events data/processed/events.csv --output reports/predictions.csv
-uvicorn api.main:app --host 127.0.0.1 --port 8000
 ```
-
-如果只想重新跑训练，不想重新生成模拟数据，可以从 `validate_data` 开始执行。
 
 ## 数据口径
 
 - 观察窗口：注册后前 72 小时。
-- 标签：D7 流失，`label = 1` 表示注册后第 7 天未回流，`label = 0` 表示 D7 留存。
-- 当前数据：由 `src.data_simulator` 生成的业务模拟数据。
+- 标签：D7 流失，`是否D7流失 = 1` 表示注册后第 7 天未回流，`是否D7流失 = 0` 表示 D7 留存。
+- 当前数据：由 `src.data.simulator` 生成的业务模拟数据。
 - 真实上线：需要替换为真实埋点和真实 D7 回流标签。
 
-## 数据文件
+## 数据字段
+
+数据集字段使用中文表头，便于业务阅读。代码保留英文到中文的字段映射，旧英文表头数据会被自动转换为当前中文字段。
 
 `data/processed/users.csv`：用户级宽表，一行一个用户，用于 LightGBM。
 
-必须包含：
+核心字段示例：
 
-- `user_id`
-- `label`
-- `src/schema.py` 中的 `BUSINESS_FEATURES`
+- `用户ID`
+- `是否D7流失`
+- `前3日登录天数`
+- `前3日会话次数`
+- `距最后活跃小时`
+- `首次进入大地图小时`
+- `采集次数`
+- `行军次数`
+- `主城等级`
+- `战力增长`
+- `资源缺口比例`
+- `PVE胜率`
+- `是否加入联盟`
+- `前3日付费金额`
 
 `data/processed/events.csv`：行为事件表，一行一个事件，用于 LSTM-Transformer。
 
-必须包含：
+核心字段示例：
 
-- `user_id`
-- `event_time_hours`
-- `event_type`
-- `delta_hours`
-- `level_value`
-- `power_delta`
-- `resource_delta`
-- `pay_amount`
-- `stage_no`
-- `battle_loss_ratio`
-- `failure_count`
+- `用户ID`
+- `事件发生小时`
+- `事件类型`
+- `距上次事件小时`
+- `等级数值`
+- `战力变化`
+- `资源变化`
+- `付费金额`
+- `关卡编号`
+- `战损比例`
+- `失败次数`
 
 所有训练特征必须只来自注册后前 72 小时，不能使用 D7 之后的信息。
 
@@ -97,7 +178,7 @@ uvicorn api.main:app --host 127.0.0.1 --port 8000
 
 批量预测输出字段：
 
-- `user_id`
+- `用户ID`
 - `churn_probability`
 - `risk_level`
 - `lgbm_score`
@@ -110,6 +191,12 @@ uvicorn api.main:app --host 127.0.0.1 --port 8000
 
 ```powershell
 uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
+
+也可以直接运行：
+
+```powershell
+python api/main.py
 ```
 
 健康检查：
@@ -125,4 +212,3 @@ POST /predict
 ```
 
 输入支持单用户或批量用户，也可以附带事件序列。无事件序列时，系统会退化为 LightGBM 路径。
-

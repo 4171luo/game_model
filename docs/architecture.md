@@ -131,6 +131,8 @@ uvicorn api.main:app --host 127.0.0.1 --port 8000
 
 - LightGBM 已使用真实 `lightgbm` 包训练。
 - LSTM-Transformer 已使用 CUDA 版 PyTorch 在 GPU 上训练。
-- 融合器已纳入序列模型，当前权重为 `lgbm_weight = 0.8`、`sequence_weight = 0.2`。
+- 当前模拟训练规模为 50000 用户、2249736 条事件，训练/验证/测试切分为 30000/10000/10000。
+- 融合器已纳入序列模型，当前权重为 `lgbm_weight = 0.85`、`sequence_weight = 0.15`。
+- 5 万用户批量预测已改为分批序列推理，避免 RTX 3050 4GB 显存一次性 OOM。
 - 指标字段已使用“英文指标名（中文解释）”格式。
 - 数据集字段已使用中文表头。
