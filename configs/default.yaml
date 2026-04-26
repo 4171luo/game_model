@@ -1,0 +1,50 @@
+seed: 42
+
+paths:
+  processed_dir: data/processed
+  models_dir: models
+  reports_dir: reports
+  users: data/processed/users.csv
+  events: data/processed/events.csv
+
+data:
+  n_users: 3000
+  observation_hours: 72
+  label_col: 是否D7流失
+  id_col: 用户ID
+  valid_size: 0.2
+  test_size: 0.2
+
+lgbm:
+  backend: auto
+  params:
+    objective: binary
+    learning_rate: 0.04
+    num_leaves: 63
+    max_depth: -1
+    n_estimators: 500
+    subsample: 0.9
+    colsample_bytree: 0.9
+    reg_alpha: 0.05
+    reg_lambda: 0.2
+
+sequence:
+  max_len: 96
+  batch_size: 64
+  epochs: 8
+  learning_rate: 0.001
+  event_embedding_dim: 48
+  numeric_dim: 8
+  hidden_dim: 96
+  transformer_heads: 4
+  transformer_layers: 2
+  dropout: 0.15
+  device: auto
+
+ensemble:
+  optimize_metric: recall_at_top10
+  default_sequence_weight: 0.25
+
+risk:
+  high_threshold: 0.7
+  medium_threshold: 0.4
