@@ -31,7 +31,7 @@ def predict_lgbm(users: pd.DataFrame, models_dir: Path) -> np.ndarray:
     return pack["model"].predict_proba(users[features].fillna(0.0))[:, 1]
 
 
-def predict_sequence(users: pd.DataFrame, events: pd.DataFrame | None, models_dir: Path) -> np.ndarray | None:
+def predict_sequence(users: pd.DataFrame, events: pd.DataFrame | None, models_dir: Path, batch_size: int = 512) -> np.ndarray | None:
     model_path = models_dir / "sequence_model.pt"
     vec_path = models_dir / "sequence_vectorizer.joblib"
     if events is None or not model_path.exists() or not vec_path.exists():
@@ -45,13 +45,17 @@ def predict_sequence(users: pd.DataFrame, events: pd.DataFrame | None, models_di
     model.load_state_dict(checkpoint["state_dict"])
     model.eval()
     event_ids, numeric, mask = vectorizer.transform(users, events)
+    scores = []
     with torch.no_grad():
-        logits = model(
-            torch.tensor(event_ids, dtype=torch.long, device=device),
-            torch.tensor(numeric, dtype=torch.float32, device=device),
-            torch.tensor(mask, dtype=torch.float32, device=device),
-        )
-        return torch.sigmoid(logits).detach().cpu().numpy()
+        for start in range(0, len(users), batch_size):
+            end = start + batch_size
+            logits = model(
+                torch.tensor(event_ids[start:end], dtype=torch.long, device=device),
+                torch.tensor(numeric[start:end], dtype=torch.float32, device=device),
+                torch.tensor(mask[start:end], dtype=torch.float32, device=device),
+            )
+            scores.append(torch.sigmoid(logits).detach().cpu().numpy())
+    return np.concatenate(scores) if scores else np.array([])
 
 
 def predict_dataframe(users: pd.DataFrame, events: pd.DataFrame | None, config_path: str = "configs/default.yaml") -> pd.DataFrame:
@@ -61,7 +65,7 @@ def predict_dataframe(users: pd.DataFrame, events: pd.DataFrame | None, config_p
     models_dir = Path(config["paths"]["models_dir"])
     lgbm_score = predict_lgbm(users, models_dir)
     try:
-        sequence_score = predict_sequence(users, events, models_dir)
+        sequence_score = predict_sequence(users, events, models_dir, int(config["sequence"]["batch_size"]))
     except ImportError:
         sequence_score = None
     if sequence_score is None:

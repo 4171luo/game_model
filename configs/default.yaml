@@ -8,7 +8,7 @@ paths:
   events: data/processed/events.csv
 
 data:
-  n_users: 3000
+  n_users: 50000
   observation_hours: 72
   label_col: 是否D7流失
   id_col: 用户ID
