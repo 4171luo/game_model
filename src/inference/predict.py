@@ -70,12 +70,17 @@ def predict_dataframe(users: pd.DataFrame, events: pd.DataFrame | None, config_p
         sequence_score = None
     if sequence_score is None:
         sequence_score = lgbm_score
-        seq_weight = 0.0
+        churn_prob = lgbm_score
     else:
         ensemble_path = models_dir / "ensemble.joblib"
-        seq_weight = joblib.load(ensemble_path).get("sequence_weight", config["ensemble"]["default_sequence_weight"]) if ensemble_path.exists() else config["ensemble"]["default_sequence_weight"]
-    lgbm_weight = 1.0 - float(seq_weight)
-    churn_prob = lgbm_weight * lgbm_score + float(seq_weight) * sequence_score
+        ensemble = joblib.load(ensemble_path) if ensemble_path.exists() else {}
+        if ensemble.get("type") == "logistic_regression":
+            ensemble_features = pd.DataFrame({"lgbm_score": lgbm_score, "sequence_score": sequence_score})
+            churn_prob = ensemble["model"].predict_proba(ensemble_features[ensemble["features"]])[:, 1]
+        else:
+            seq_weight = ensemble.get("sequence_weight", config["ensemble"]["default_sequence_weight"])
+            lgbm_weight = 1.0 - float(seq_weight)
+            churn_prob = lgbm_weight * lgbm_score + float(seq_weight) * sequence_score
     out = pd.DataFrame(
         {
             ID_COL: users[ID_COL].astype(str),

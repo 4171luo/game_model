@@ -12,7 +12,7 @@
 
 - `LightGBM`：学习用户级业务聚合特征。
 - `LSTM-Transformer`：学习用户行为事件序列。
-- `Ensemble`：融合两个基模型的分数，不作为第三个独立模型。
+- `Ensemble`：Logistic Regression 二层融合两个基模型的分数，不作为第三个独立模型。
 
 ## src 分层
 
@@ -34,7 +34,7 @@ src/
   training/
     train_lgbm.py      训练 LightGBM 表格模型
     train_sequence.py  训练 LSTM-Transformer 序列模型
-    train_ensemble.py  搜索融合权重并保存融合器
+    train_ensemble.py  训练 Logistic Regression 二层融合器，并保存线性 fallback
 
   inference/
     predict.py     批量预测、融合分数、输出预测结果
@@ -54,7 +54,7 @@ src/
    - 事件是否超过注册后 72 小时观察窗口。
 3. `training.train_lgbm` 训练表格模型，保存模型和特征重要性。
 4. `training.train_sequence` 训练 LSTM-Transformer，CUDA 可用时自动使用 GPU。
-5. `training.train_ensemble` 在验证集上搜索融合权重，优先优化 `recall_at_top10（Top10%召回率）`。
+5. `training.train_ensemble` 在验证集上训练 Logistic Regression 二层融合器，同时保留按 `recall_at_top10（Top10%召回率）` 搜索出的线性 fallback。
 6. `inference.predict` 输出最终预测结果。
 
 ## 特征设计
@@ -132,7 +132,8 @@ uvicorn api.main:app --host 127.0.0.1 --port 8000
 - LightGBM 已使用真实 `lightgbm` 包训练。
 - LSTM-Transformer 已使用 CUDA 版 PyTorch 在 GPU 上训练。
 - 当前模拟训练规模为 50000 用户、2249736 条事件，训练/验证/测试切分为 30000/10000/10000。
-- 融合器已纳入序列模型，当前权重为 `lgbm_weight = 0.85`、`sequence_weight = 0.15`。
+- 融合器已切换为 Logistic Regression 二层融合器，当前系数为 `intercept = -2.2711`、`lgbm_score = 3.1763`、`sequence_score = 1.4051`。
+- 线性 fallback 当前权重为 `lgbm_weight = 0.4`、`sequence_weight = 0.6`。
 - 5 万用户批量预测已改为分批序列推理，避免 RTX 3050 4GB 显存一次性 OOM。
 - 指标字段已使用“英文指标名（中文解释）”格式。
 - 数据集字段已使用中文表头。

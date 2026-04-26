@@ -8,20 +8,23 @@
 
 - `LightGBM`：表格特征基模型，使用用户级业务聚合特征。
 - `LSTM-Transformer`：序列基模型，使用 0-72 小时行为事件序列。
-- `Ensemble`：加权融合器，不是独立第三模型；它根据验证集效果融合两个基模型分数。
+- `Ensemble`：Logistic Regression 二层融合器，不是独立第三模型；它根据验证集上的两个基模型分数学习最终概率。
 
 最终概率：
 
 ```text
-churn_probability = lgbm_weight * lgbm_score + sequence_weight * sequence_score
+churn_probability = sigmoid(b + w1 * lgbm_score + w2 * sequence_score)
 ```
 
-当前融合权重：
+当前融合器系数：
 
 ```text
-lgbm_weight = 0.85
-sequence_weight = 0.15
+intercept = -2.2711
+lgbm_score = 3.1763
+sequence_score = 1.4051
 ```
+
+系统仍保留线性加权 fallback；当前 fallback 权重为 `lgbm_weight = 0.4`、`sequence_weight = 0.6`。
 
 ## 当前训练规模
 
@@ -60,10 +63,10 @@ recall_at_top10（Top10%召回率）: 0.1421
 融合模型验证集：
 
 ```text
-auc（ROC曲线下面积）: 0.7309
-pr_auc（PR曲线下面积）: 0.7453
-recall_at_top10（Top10%召回率）: 0.1572
-lift_at_top10（Top10%提升倍数）: 1.5719
+auc（ROC曲线下面积）: 0.7324
+pr_auc（PR曲线下面积）: 0.7466
+recall_at_top10（Top10%召回率）: 0.1563
+lift_at_top10（Top10%提升倍数）: 1.5626
 ```
 
 ## 环境状态
@@ -170,7 +173,7 @@ python -m src.predict --config configs/default.yaml --input data/processed/users
 - `models/lgbm_model.joblib`：LightGBM 模型。
 - `models/sequence_model.pt`：LSTM-Transformer 模型。
 - `models/sequence_vectorizer.joblib`：事件序列向量器。
-- `models/ensemble.joblib`：融合权重。
+- `models/ensemble.joblib`：Logistic Regression 二层融合器和线性 fallback 权重。
 - `reports/lgbm_metrics.json`：LightGBM 指标。
 - `reports/sequence_metrics.json`：序列模型指标。
 - `reports/ensemble_metrics.json`：融合指标。

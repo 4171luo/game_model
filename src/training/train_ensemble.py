@@ -7,10 +7,13 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.linear_model import LogisticRegression
 
 from ..common.config import ensure_dirs, load_config
 from ..common.metrics import RECALL_AT_TOP10, classification_metrics, recall_at_top_fraction
 from ..common.schema import ID_COL, LABEL_COL
+
+ENSEMBLE_FEATURES = ["lgbm_score", "sequence_score"]
 
 
 def train(config_path: str = "configs/default.yaml") -> dict:
@@ -36,15 +39,33 @@ def train(config_path: str = "configs/default.yaml") -> dict:
         metric = recall_at_top_fraction(valid[LABEL_COL], score, 0.1)
         if metric > best[RECALL_AT_TOP10]:
             best = {"sequence_weight": float(seq_w), RECALL_AT_TOP10: float(metric)}
-    ensemble_score = (1 - best["sequence_weight"]) * valid["lgbm_score"] + best["sequence_weight"] * valid["sequence_score"]
+    linear_score = (1 - best["sequence_weight"]) * valid["lgbm_score"] + best["sequence_weight"] * valid["sequence_score"]
+    lr_model = LogisticRegression(solver="lbfgs", max_iter=1000, random_state=config["seed"])
+    lr_model.fit(valid[ENSEMBLE_FEATURES], valid[LABEL_COL])
+    ensemble_score = lr_model.predict_proba(valid[ENSEMBLE_FEATURES])[:, 1]
     metrics = {
-        "sequence_weight": best["sequence_weight"],
-        "lgbm_weight": 1 - best["sequence_weight"],
+        "type": "logistic_regression",
+        "features": ENSEMBLE_FEATURES,
+        "coefficients": {
+            "intercept": float(lr_model.intercept_[0]),
+            "lgbm_score": float(lr_model.coef_[0][0]),
+            "sequence_score": float(lr_model.coef_[0][1]),
+        },
+        "linear_fallback": {
+            "sequence_weight": best["sequence_weight"],
+            "lgbm_weight": 1 - best["sequence_weight"],
+            "valid": classification_metrics(valid[LABEL_COL], linear_score),
+        },
         "valid": classification_metrics(valid[LABEL_COL], ensemble_score),
     }
     model = {
-        "sequence_weight": best["sequence_weight"],
-        "lgbm_weight": 1 - best["sequence_weight"],
+        "type": "logistic_regression",
+        "model": lr_model,
+        "features": ENSEMBLE_FEATURES,
+        "fallback": {
+            "sequence_weight": best["sequence_weight"],
+            "lgbm_weight": 1 - best["sequence_weight"],
+        },
         "optimize_metric": config["ensemble"]["optimize_metric"],
     }
     joblib.dump(model, Path(config["paths"]["models_dir"]) / "ensemble.joblib")
